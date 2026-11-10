@@ -14,6 +14,7 @@ from xrayvision.clean import (
     _paraboloid_basis,
     _psf_fwhm,
     _radial_prolate_sphereoidal,
+    _restore,
     _restore_inputs,
     _vec_radial_prolate_sphereoidal,
     clean,
@@ -69,6 +70,105 @@ def test_clean_even_shape(n, m):
     assert np.unravel_index(np.argmax(model), model.shape) == pos
     assert_allclose(model.sum(), 10.0, atol=1e-8)
     assert_allclose(np.abs(resid).max(), 0.0, atol=1e-8)
+
+
+@pytest.mark.parametrize("shape", [(9, 9), (10, 11), (11, 10), (10, 12)])
+@pytest.mark.parametrize("corner", [(0, 0), (0, -1), (-1, 0), (-1, -1)])
+def test_clean_minimum_beam_at_corners(shape, corner):
+    dirty = np.zeros(shape)
+    dirty[corner] = 7.0
+    beam = np.zeros(tuple(2 * n - 1 for n in shape))
+    beam[shape[0] - 1, shape[1] - 1] = 1.0
+
+    image, model, residual = clean(dirty, beam, clean_beam_width=None, gain=1.0, niter=1)
+
+    assert_allclose(image, dirty)
+    assert_allclose(model, dirty)
+    assert_allclose(residual, 0.0)
+
+
+@pytest.mark.parametrize("shape", [(9, 12), (10, 11)])
+@pytest.mark.parametrize("beam_shape", [(27, 35), (28, 36)])
+@pytest.mark.parametrize("width", [0.5, 4.0, 40.0])
+@pytest.mark.parametrize("convolve_residual", [False, True])
+def test_restore_matches_direct_convolution(shape, beam_shape, width, convolve_residual):
+    # Edge sources expose circular wraparound or a one-pixel centering error. Include
+    # even kernels, anisotropic pixels, broad beams and signed, nonzero residuals.
+    model = np.zeros(shape)
+    model[0, -1], model[-1, 0] = 10.0, 7.0
+    residual = np.random.default_rng(42).normal(size=shape)
+    beam = Gaussian2DKernel(2.0, x_size=beam_shape[1], y_size=beam_shape[0]).array
+    pixel = [0.5, 1.5] * u.arcsec / u.pix
+    area = 0.75
+    integral, _ = _restore_inputs(beam, shape, pixel, width * u.arcsec)
+    sigma = width / np.sqrt(8 * np.log(2))
+    kernel = Gaussian2DKernel(sigma / 1.5, sigma / 0.5, x_size=beam_shape[1], y_size=beam_shape[0]).array
+    kernel /= kernel.sum()
+    expected_residual = residual / (integral * area)
+    if convolve_residual:
+        expected_residual = signal.convolve2d(expected_residual, kernel, mode="same")
+    expected_image = signal.convolve2d(model, kernel, mode="same") / area + expected_residual
+
+    image, actual_model, actual_residual = _restore(model, residual, beam, pixel, width * u.arcsec, convolve_residual)
+
+    assert actual_model is model
+    assert_allclose(image, expected_image, rtol=1e-12, atol=1e-12)
+    assert_allclose(actual_residual, expected_residual, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("shape", [(9, 9), (10, 11), (11, 10), (10, 12)])
+@pytest.mark.parametrize("width", [None, 0.01, 40.0])
+@pytest.mark.parametrize("convolve_residual", [False, True])
+@pytest.mark.parametrize("scheme", ["natural", "uniform"])
+def test_vis_clean_smaller_beam_matches_previous_support(shape, width, convolve_residual, scheme, monkeypatch):
+    truth = np.zeros(shape)
+    truth[0, -1], truth[-1, 0] = 10.0, 7.0
+    vis = _circles_vis(truth)
+    pixel = [0.5, 1.5] * u.arcsec / u.pix
+    map_shape = shape * u.pix
+    old_beam_shape = tuple((3 * n) // 2 * 2 + 1 for n in shape)
+    dirty = vis_to_image(vis, shape=map_shape, pixel_size=pixel, scheme=scheme).value
+    beam = vis_psf_image(vis, shape=old_beam_shape * u.pix, pixel_size=pixel, scheme=scheme).value
+    _, expected_model, expected_residual = clean(dirty, beam, pixel_size=pixel, clean_beam_width=None, niter=30)
+    expected_image = expected_model / 0.75
+    if width is not None:
+        sigma = width / np.sqrt(8 * np.log(2))
+        kernel = Gaussian2DKernel(sigma / 1.5, sigma / 0.5, x_size=old_beam_shape[1], y_size=old_beam_shape[0]).array
+        kernel /= kernel.sum()
+        expected_image = signal.convolve2d(expected_model, kernel, mode="same") / 0.75
+        if convolve_residual:
+            expected_residual = signal.convolve2d(expected_residual, kernel, mode="same")
+    expected_image += expected_residual
+
+    def record_psf(*args, **kwargs):
+        assert_allclose(kwargs["shape"].to_value(u.pix), [2 * n - 1 for n in shape])
+        return vis_psf_image(*args, **kwargs)
+
+    monkeypatch.setattr("xrayvision.clean.vis_psf_image", record_psf)
+    actual = vis_clean(
+        vis,
+        map_shape,
+        pixel,
+        clean_beam_width=None if width is None else width * u.arcsec,
+        convolve_residual=convolve_residual,
+        scheme=scheme,
+        niter=30,
+        map=False,
+    )
+
+    for actual_array, expected in zip(actual, (expected_image, expected_model, expected_residual)):
+        assert_allclose(actual_array, expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("map_output", [False, True])
+def test_vis_clean_scalar_shape(map_output):
+    vis = _circles_vis(np.ones((9, 9)))
+    arguments = {"clean_beam_width": 4 * u.arcsec, "niter": 1, "map": map_output}
+    actual = vis_clean(vis, 9 * u.pix, 1 * u.arcsec / u.pix, **arguments)
+    expected = vis_clean(vis, [9, 9] * u.pix, [1, 1] * u.arcsec / u.pix, **arguments)
+    for result, reference in zip(actual, expected):
+        assert (result.data if map_output else result).shape == (9, 9)
+        assert_allclose(result.data if map_output else result, reference.data if map_output else reference)
 
 
 @pytest.fixture

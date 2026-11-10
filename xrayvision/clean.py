@@ -182,8 +182,8 @@ def clean(
         The dirty map to be cleaned 2D
     dirty_beam :
         The 2D dirty beam or point spread function (PSF), at least as large as `dirty_map`, with its
-        peak at the central pixel ``(N - 1) // 2``. It is typically about three times the size of
-        `dirty_map` so it can be shifted over every pixel of the map.
+        peak at the central pixel ``(N - 1) // 2``. Each axis needs at least ``2 * N - 1``
+        pixels to cover every shift over the corresponding ``N``-pixel image axis.
     pixel_size :
         The pixel size in arcsec. Required with `clean_beam_width`, without a restoring beam
         pixels default to 1 arcsec per pixel.
@@ -197,8 +197,25 @@ def clean(
 
     {notes_clean}
     """
+    return _clean(dirty_map, dirty_beam, pixel_size, clean_beam_width, gain, thres, niter, convolve_residual)
+
+
+def _clean(
+    dirty_map: NDArray[np.float64],
+    dirty_beam: NDArray[np.float64],
+    pixel_size: Quantity | None,
+    clean_beam_width: Quantity | None,
+    gain: float | None,
+    thres: float | None,
+    niter: int,
+    convolve_residual: bool,
+    *,
+    clean_beam_shape: tuple[int, ...] | None = None,
+) -> Any:
+    """Run standard CLEAN with optional restoring support independent of the dirty beam."""
     # Fail before iterating, rather than when restoring
     _restore_inputs(dirty_beam, dirty_map.shape, pixel_size, clean_beam_width)
+    gain = cast(float, gain)
 
     # Peak pixel of the (always odd-shaped, oversized) dirty beam
     beam_peak = (dirty_beam.shape[0] - 1) // 2, (dirty_beam.shape[1] - 1) // 2
@@ -238,7 +255,15 @@ def clean(
     else:
         logger.info("Max iterations reached")
 
-    result = _restore(model, dirty_map, dirty_beam, pixel_size, clean_beam_width, convolve_residual)
+    result = _restore(
+        model,
+        dirty_map,
+        dirty_beam,
+        pixel_size,
+        clean_beam_width,
+        convolve_residual,
+        clean_beam_shape=clean_beam_shape,
+    )
     if clean_beam_width is not None:
         return result
     model, residual = result
@@ -282,17 +307,23 @@ def vis_clean(
 
     {notes_clean}
     """
+    shape = validate_and_expand_kwarg(shape, "shape").to(u.pix)
     dirty_map = vis_to_map(vis, shape=shape, pixel_size=pixel_size, **kwargs)
-    dirty_beam_shape = [x.value * 3 + 1 if x.value * 3 % 2 == 0 else x.value * 3 for x in shape] * shape.unit
+    # All relative pixel offsets lie between -(N - 1) and N - 1 on each axis.
+    dirty_beam_shape = 2 * shape - 1 * u.pix
     dirty_beam = vis_psf_image(vis, shape=dirty_beam_shape, pixel_size=pixel_size, **kwargs)
-    clean_map, model, residual = clean(
+    # Preserve the old restoring support, including normalization for very broad beams.
+    clean_beam_shape = tuple(int(3 * n) // 2 * 2 + 1 for n in shape.to_value(u.pix))
+    clean_map, model, residual = _clean(
         dirty_map.data,
         dirty_beam.value,
         pixel_size=pixel_size,
         clean_beam_width=clean_beam_width,
         gain=gain,
+        thres=None,
         niter=niter,
         convolve_residual=convolve_residual,
+        clean_beam_shape=clean_beam_shape,
     )
     if not map:
         return clean_map, model, residual
@@ -578,6 +609,8 @@ def _restore(
     pixel_size: Quantity | None,
     clean_beam_width: Quantity | None,
     convolve_residual: bool,
+    *,
+    clean_beam_shape: tuple[int, ...] | None = None,
 ) -> Any:
     r"""
     Restore a per-pixel component model and estimate surface brightness from the dirty residual.
@@ -596,6 +629,9 @@ def _restore(
         The width of the restoring beam, or `None` for no restoring beam.
     convolve_residual :
         Convolve the background with the restoring beam, ignored without one.
+    clean_beam_shape :
+        Restoring kernel shape, defaulting to the dirty beam's shape. This allows the
+        visibility wrapper to reduce the dirty beam without changing restoring support.
 
     Returns
     -------
@@ -618,14 +654,17 @@ def _restore(
     # Convolve model with clean beam B_G * I^M
     x_stdev = (clean_beam_width / pixel[1]).to_value(u.pix) / (2.0 * np.sqrt(2.0 * np.log(2.0)))
     y_stdev = (clean_beam_width / pixel[0]).to_value(u.pix) / (2.0 * np.sqrt(2.0 * np.log(2.0)))
-    clean_beam = Gaussian2DKernel(x_stdev, y_stdev, x_size=dirty_beam.shape[1], y_size=dirty_beam.shape[0]).array
+    if clean_beam_shape is None:
+        clean_beam_shape = dirty_beam.shape
+    clean_beam = Gaussian2DKernel(x_stdev, y_stdev, x_size=clean_beam_shape[1], y_size=clean_beam_shape[0]).array
 
     # Normalise beam
     clean_beam = clean_beam / clean_beam.sum()
-    clean_map = signal.convolve2d(model, clean_beam, mode="same") / area
+    # Linear FFT convolution preserves convolve2d's zero-filled boundary and centering.
+    clean_map = signal.fftconvolve(model, clean_beam, mode="same") / area
 
     if convolve_residual:
-        residual = signal.convolve2d(residual, clean_beam, mode="same")
+        residual = signal.fftconvolve(residual, clean_beam, mode="same")
 
     return clean_map + residual, model, residual
 
