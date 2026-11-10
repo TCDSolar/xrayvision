@@ -72,6 +72,11 @@ def test_clean_even_shape(n, m):
     assert_allclose(np.abs(resid).max(), 0.0, atol=1e-8)
 
 
+def test_clean_restoration_requires_pixel_size():
+    with pytest.raises(ValueError, match="pixel_size is required"):
+        clean(np.zeros((5, 5)), np.ones((9, 9)), niter=0)
+
+
 @pytest.mark.parametrize("shape", [(9, 9), (10, 11), (11, 10), (10, 12)])
 @pytest.mark.parametrize("corner", [(0, 0), (0, -1), (-1, 0), (-1, -1)])
 def test_clean_minimum_beam_at_corners(shape, corner):
