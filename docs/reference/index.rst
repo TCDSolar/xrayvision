@@ -11,6 +11,7 @@ Reference
    clean
    mem
    vis-cs
+   vis-wv
    uv-smooth
    forward_fit
    spectral
