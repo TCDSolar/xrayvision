@@ -9,10 +9,22 @@ build-backend = "setuptools.build_meta"
 name = "xrayvisim"
 description = "An open-source Python library for Fourier or synthesis X-Ray imaging instruments."
 requires-python = ">=3.12"
-readme = {file = "README.rst", content-type="text/x-rst"}
-license = "BSD-3-Clause"
-license-files = ["LICENSE.rst"]
-authors = [{name="Shane Maloney", email = "shane.maloney@dias.ie"}]
+readme = { file = "README.rst", content-type = "text/x-rst" }
+license-files = ["licenses/LICENSE.rst"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Natural Language :: English",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: Implementation :: CPython",
+]
+authors = [
+  { name = "Shane Maloney", email = "shane.maloney@dias.ie" },
+]
 dependencies = [
     "astropy>=7.0.0",
     "packaging>=24.2",
@@ -23,18 +35,6 @@ dependencies = [
 ]
 dynamic = ["version"]
 keywords = ["solar", "physics", "solar", "sun", "x-rays"]
-classifiers = [
-  "Development Status :: 3 - Alpha",
-  "Intended Audience :: Science/Research",
-  "Natural Language :: English",
-  "Operating System :: OS Independent",
-  "Programming Language :: Python",
-  "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.12",
-  "Programming Language :: Python :: 3.13",
-  "Programming Language :: Python :: 3.14",
-  "Topic :: Scientific/Engineering :: Physics"
-]
 
 [project.optional-dependencies]
 map = [
