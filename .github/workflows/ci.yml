@@ -98,8 +98,8 @@ jobs:
       toxdeps: tox-pypi-filter
       coverage: codecov-oidc
       envs: |
-- linux: py313-online
-posargs: -n auto --dist loadgroup --color=yes
+        - linux: py313-online
+          posargs: -n auto --dist loadgroup --color=yes
 
   type_check:
     uses: OpenAstronomy/github-actions-workflows/.github/workflows/tox.yml@1285b95e32c783cfa40eb2ffbd6ca4cd023fb884  # v3.2.2
@@ -110,8 +110,8 @@ posargs: -n auto --dist loadgroup --color=yes
       pytest: false
       toxdeps: tox-pypi-filter
       envs: |
-- linux: mypy
-- linux: pyright
+        - linux: mypy
+        - linux: pyright
 
   build_dists:
     # Build wheels on PRs only when labelled. Releases will only be published if tagged ^v.*
