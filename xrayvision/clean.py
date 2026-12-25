@@ -453,10 +453,7 @@ def ms_clean(
     # from the one above (which is still populating scale_kernels one scale at a time).
     for i in range(number_of_scales):
         for j in range(i, number_of_scales):
-            cross_terms[(i, j)] = cast(
-                NDArray[np.float64],
-                signal.convolve(scaled_dirty_beams[:, :, i], scale_kernels[:, :, j], mode="same"),
-            )
+            cross_terms[(i, j)] = signal.convolve(scaled_dirty_beams[:, :, i], scale_kernels[:, :, j], mode="same")
 
     # Clean loop
     for i in range(niter):
@@ -1360,7 +1357,7 @@ def _component(scale: float, shape: tuple[int, ...]) -> NDArray[np.float64]:
         return wave_amp
 
     xy = np.mgrid[0 : shape[0] : 1, 0 : shape[1] : 1]
-    radii_squared = ((xy[0, :, :] - refx) / scale) ** 2 + ((xy[1, :, :] - refy) / scale) ** 2
+    radii_squared: NDArray[np.float64] = ((xy[0, :, :] - refx) / scale) ** 2 + ((xy[1, :, :] - refy) / scale) ** 2
 
     rad_zeros_indices = radii_squared <= 0.0
     amp_zero_indices = radii_squared >= 1.0
